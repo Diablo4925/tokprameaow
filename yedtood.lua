@@ -70,6 +70,7 @@ end)
 
 local cfg = {
 	fishIcon = "rbxassetid://72993449565996",
+	fabIcon = "rbxthumb://type=Asset&id=135640158802059&w=150&h=150",
 	clickRingImg = "rbxassetid://99851851",
 	sfxClick = "",
 	sfxClose = "",
@@ -102,9 +103,11 @@ local state = {
 	antiAfk = true,
 	autoRod = true,
 	minimized = false,
+	uiOpen = true,
+	fitScale = 1,
 	closing = false,
 	dragging = false,
-	targetPos = UDim2.new(0.5, -155, 0.5, -248),
+	targetPos = UDim2.new(0.5, 0, 0.5, 0),
 	phase = "idle",
 	casting = false,
 	inWater = false,
@@ -473,6 +476,52 @@ local function getTargetSize()
 	return cfg.sizeFish
 end
 
+local function computeFitScale()
+	local abs = ui.gui and ui.gui.AbsoluteSize or Vector2.new(1280, 720)
+	if abs.X <= 0 or abs.Y <= 0 then
+		return 1
+	end
+	local tSz = getTargetSize()
+	local sx = (abs.X - 24) / math.max(1, tSz.X.Offset)
+	local sy = (abs.Y - 24) / math.max(1, tSz.Y.Offset)
+	return math.clamp(math.min(1, sx, sy), 0.45, 1)
+end
+
+local function clampMainTargetPos()
+	if not ui.gui then return end
+	local absGui = ui.gui.AbsoluteSize
+	if absGui.X <= 0 or absGui.Y <= 0 then return end
+	local tSz = getTargetSize()
+	local halfW = (tSz.X.Offset * state.fitScale) * 0.5
+	local halfH = (tSz.Y.Offset * state.fitScale) * 0.5
+	local p = state.targetPos
+	local cx = absGui.X * p.X.Scale + p.X.Offset
+	local cy = absGui.Y * p.Y.Scale + p.Y.Offset
+	local minX = math.min(halfW + 6, absGui.X * 0.5)
+	local maxX = math.max(absGui.X - halfW - 6, absGui.X * 0.5)
+	local minY = math.min(halfH + 6, absGui.Y * 0.5)
+	local maxY = math.max(absGui.Y - halfH - 6, absGui.Y * 0.5)
+	cx = math.clamp(cx, minX, maxX)
+	cy = math.clamp(cy, minY, maxY)
+	state.targetPos = UDim2.new(0.5, math.round(cx - absGui.X * 0.5), 0.5, math.round(cy - absGui.Y * 0.5))
+end
+
+local function applyFitScale(animate)
+	state.fitScale = computeFitScale()
+	clampMainTargetPos()
+	if ui.fabScale then
+		local abs = ui.gui and ui.gui.AbsoluteSize or Vector2.new(1280, 720)
+		ui.fabScale.Scale = (abs.Y > 0 and abs.Y < 460) and 0.88 or 1
+	end
+	if state.uiOpen and not state.closing and ui.mainScale then
+		if animate then
+			tw(ui.mainScale, 0.2, { Scale = state.fitScale }, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+		else
+			ui.mainScale.Scale = state.fitScale
+		end
+	end
+end
+
 local function runSheen()
 	if not state.gui or state.closing or not ui.sheen then return end
 	ui.sheen.Position = UDim2.new(-0.35, 0, -0.4, 0)
@@ -495,7 +544,7 @@ do
 	gui.ResetOnSpawn = false
 	gui.DisplayOrder = 2147483647
 	gui.ZIndexBehavior = Enum.ZIndexBehavior.Global
-	gui.IgnoreGuiInset = true
+	gui.IgnoreGuiInset = false
 	gui.Parent = parentGui
 	state.gui = gui
 	ui.gui = gui
@@ -507,8 +556,48 @@ do
 	fxLayer.Parent = gui
 	ui.fxLayer = fxLayer
 
+	local fab = Instance.new("TextButton")
+	fab.Name = "FloatingToggle"
+	fab.AnchorPoint = Vector2.new(0, 0.5)
+	fab.Size = UDim2.fromOffset(56, 56)
+	fab.Position = UDim2.new(0, 12, 0.28, 0)
+	fab.BackgroundTransparency = 1
+	fab.BorderSizePixel = 0
+	fab.Text = ""
+	fab.AutoButtonColor = false
+	fab.Active = true
+	fab.ZIndex = 35
+	fab.Parent = gui
+	local fabScale = Instance.new("UIScale")
+	fabScale.Scale = 1
+	fabScale.Parent = fab
+	ui.fabScale = fabScale
+	local fabImg = Instance.new("ImageLabel")
+	fabImg.AnchorPoint = Vector2.new(0.5, 0.5)
+	fabImg.Position = UDim2.fromScale(0.5, 0.5)
+	fabImg.Size = UDim2.fromScale(1, 1)
+	fabImg.BackgroundTransparency = 1
+	fabImg.Image = cfg.fabIcon
+	fabImg.ScaleType = Enum.ScaleType.Fit
+	fabImg.ZIndex = 36
+	fabImg.Parent = fab
+	local fabDot = Instance.new("Frame")
+	fabDot.AnchorPoint = Vector2.new(1, 1)
+	fabDot.Position = UDim2.new(1, -2, 1, -2)
+	fabDot.Size = UDim2.fromOffset(10, 10)
+	fabDot.BackgroundColor3 = Color3.fromRGB(233, 198, 129)
+	fabDot.BorderSizePixel = 0
+	fabDot.ZIndex = 37
+	fabDot.Parent = fab
+	addCorner(fabDot, 10)
+	addStroke(fabDot, Color3.fromRGB(18, 12, 10), 1.4)
+	ui.fab = fab
+	ui.fabImg = fabImg
+	ui.fabDot = fabDot
+
 	local main = Instance.new("Frame")
 	main.Name = "Main"
+	main.AnchorPoint = Vector2.new(0.5, 0.5)
 	main.Size = cfg.sizeFish
 	main.Position = state.targetPos
 	main.BackgroundColor3 = Color3.fromRGB(30, 23, 19)
@@ -1089,11 +1178,21 @@ local function syncStrokeMode()
 	state.prevStrokeMode = mode
 	if mode == "fish" then
 		ui.mainStrokeGrad.Color = cfg.fishSeq
+		if ui.fabStrokeGrad then
+			ui.fabStrokeGrad.Color = cfg.fishSeq
+		end
 	else
 		ui.mainStrokeGrad.Color = cfg.goldSeq
+		if ui.fabStrokeGrad then
+			ui.fabStrokeGrad.Color = cfg.goldSeq
+		end
 		tw(ui.headerImg, 0.2, { Rotation = 0 })
 		ui.fishDot.Size = UDim2.new(0, 8, 0, 8)
 		ui.fishDot.BackgroundTransparency = 0
+		if ui.fabDot then
+			ui.fabDot.BackgroundColor3 = Color3.fromRGB(233, 198, 129)
+			ui.fabDot.BackgroundTransparency = 0
+		end
 	end
 end
 
@@ -1273,6 +1372,30 @@ local function switchTab(tabName)
 	if not state.minimized then
 		tw(ui.main, 0.26, { Size = getTargetSize() }, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
 	end
+	applyFitScale(true)
+end
+
+local function setUiOpen(open)
+	local nextOpen = (open == true)
+	if state.closing then return end
+	state.uiOpen = nextOpen
+	if nextOpen then
+		state.fitScale = computeFitScale()
+		clampMainTargetPos()
+		ui.main.Position = state.targetPos
+		ui.main.Visible = true
+		ui.mainScale.Scale = state.fitScale * 0.82
+		tw(ui.mainScale, 0.26, { Scale = state.fitScale }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+		runSheen()
+	else
+		tw(ui.mainScale, 0.14, { Scale = state.fitScale * 0.82 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		task.delay(0.15, function()
+			if not state.uiOpen and ui.main and not state.closing then
+				ui.main.Visible = false
+			end
+		end)
+	end
+	playSfx(cfg.sfxClick, 0.4, nextOpen and 1.15 or 0.9)
 end
 
 local function setEnabled(on)
@@ -1428,12 +1551,19 @@ do
 
 			local rotSpeed = state.enabled and (state.meter and 210 or 120) or 40
 			ui.mainStrokeGrad.Rotation = (ui.mainStrokeGrad.Rotation + rotSpeed * dt) % 360
+			if ui.fabStrokeGrad then
+				ui.fabStrokeGrad.Rotation = (ui.fabStrokeGrad.Rotation + rotSpeed * dt) % 360
+			end
 
 			if state.enabled then
 				local pulse = 0.5 + 0.5 * math.sin(elapsedRot * 10)
 				local dotSz = 7 + 3 * pulse
 				ui.fishDot.Size = UDim2.fromOffset(dotSz, dotSz)
 				ui.fishDot.BackgroundTransparency = 0.3 * (1 - pulse)
+				if ui.fabDot then
+					ui.fabDot.BackgroundColor3 = Color3.fromRGB(95, 255, 165)
+					ui.fabDot.BackgroundTransparency = 0.35 * (1 - pulse)
+				end
 			end
 		end
 	end))
@@ -1564,6 +1694,7 @@ table.insert(conns, ui.minBtn.MouseButton1Click:Connect(function()
 	ui.minBtn.Text = state.minimized and "+" or "-"
 	playSfx(cfg.sfxClick, 0.45, state.minimized and 0.9 or 1.15)
 	tw(ui.main, 0.24, { Size = getTargetSize() }, Enum.EasingStyle.Exponential, Enum.EasingDirection.Out)
+	applyFitScale(true)
 end))
 
 table.insert(conns, ui.closeBtn.MouseEnter:Connect(function()
@@ -1624,26 +1755,101 @@ do
 		if state.dragging and inp == dragInput then
 			local delta = inp.Position - dragStart
 			local absGui = ui.gui.AbsoluteSize
-			local absMain = ui.main.AbsoluteSize
+			local tSz = getTargetSize()
+			local halfW = (tSz.X.Offset * state.fitScale) * 0.5
+			local halfH = (tSz.Y.Offset * state.fitScale) * 0.5
 			local rawX = startPos.X.Offset + delta.X
 			local rawY = startPos.Y.Offset + delta.Y
 			if absGui.X > 0 and absGui.Y > 0 then
-				local halfX = absGui.X * startPos.X.Scale
-				local halfY = absGui.Y * startPos.Y.Scale
-				rawX = math.clamp(rawX, -halfX - absMain.X + 60, absGui.X - halfX - 60)
-				rawY = math.clamp(rawY, -halfY + 4, absGui.Y - halfY - 36)
+				local cx = absGui.X * startPos.X.Scale + rawX
+				local cy = absGui.Y * startPos.Y.Scale + rawY
+				cx = math.clamp(cx, math.min(halfW + 6, absGui.X * 0.5), math.max(absGui.X - halfW - 6, absGui.X * 0.5))
+				cy = math.clamp(cy, math.min(halfH + 6, absGui.Y * 0.5), math.max(absGui.Y - halfH - 6, absGui.Y * 0.5))
+				rawX = math.round(cx - absGui.X * 0.5)
+				rawY = math.round(cy - absGui.Y * 0.5)
 			end
-			state.targetPos = UDim2.new(startPos.X.Scale, rawX, startPos.Y.Scale, rawY)
+			state.targetPos = UDim2.new(0.5, rawX, 0.5, rawY)
 		end
 	end))
 end
 
-tw(ui.mainScale, 0.34, { Scale = 1 }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+do
+	local fabDragging = false
+	local fabMoved = false
+	local fabDragInput = nil
+	local fabDragType = nil
+	local fabDragStart = nil
+	local fabStartPos = nil
+
+	table.insert(conns, ui.fab.InputBegan:Connect(function(inp)
+		if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+			fabDragging = true
+			fabMoved = false
+			fabDragInput = inp
+			fabDragType = inp.UserInputType
+			fabDragStart = inp.Position
+			fabStartPos = ui.fab.Position
+		end
+	end))
+
+	table.insert(conns, uis.InputChanged:Connect(function(inp)
+		if not fabDragging then return end
+		local same = (inp == fabDragInput) or (fabDragType == Enum.UserInputType.MouseButton1 and inp.UserInputType == Enum.UserInputType.MouseMovement)
+		if not same then return end
+		local delta = inp.Position - fabDragStart
+		if delta.Magnitude >= 8 then
+			fabMoved = true
+		end
+		if fabMoved then
+			local absGui = ui.gui.AbsoluteSize
+			local sc = ui.fabScale and ui.fabScale.Scale or 1
+			local fw = 52 * sc
+			local fh = 52 * sc
+			local x = absGui.X * fabStartPos.X.Scale + fabStartPos.X.Offset + delta.X
+			local y = absGui.Y * fabStartPos.Y.Scale + fabStartPos.Y.Offset + delta.Y
+			if absGui.X > 0 and absGui.Y > 0 then
+				x = math.clamp(x, 4, math.max(4, absGui.X - fw - 4))
+				y = math.clamp(y, fh * 0.5 + 4, math.max(fh * 0.5 + 4, absGui.Y - fh * 0.5 - 4))
+			end
+			ui.fab.Position = UDim2.new(0, math.round(x), 0, math.round(y))
+		end
+	end))
+
+	table.insert(conns, uis.InputEnded:Connect(function(inp)
+		if not fabDragging then return end
+		local isEnd = (inp == fabDragInput) or (fabDragType == Enum.UserInputType.MouseButton1 and inp.UserInputType == Enum.UserInputType.MouseButton1)
+		if not isEnd then return end
+		local wasTap = not fabMoved
+		fabDragging = false
+		fabDragInput = nil
+		if wasTap then
+			setUiOpen(not state.uiOpen)
+		end
+	end))
+end
+
+table.insert(conns, ui.gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+	applyFitScale(false)
+end))
+
+state.fitScale = computeFitScale()
+clampMainTargetPos()
+ui.main.Position = state.targetPos
+if ui.fabScale then
+	local abs = ui.gui.AbsoluteSize
+	ui.fabScale.Scale = (abs.Y > 0 and abs.Y < 460) and 0.88 or 1
+end
+ui.mainScale.Scale = state.fitScale * 0.78
+tw(ui.mainScale, 0.34, { Scale = state.fitScale }, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
 playSfx(cfg.sfxOpen, 0.45, 1.05)
 runSheen()
 
 state.api = {
 	setEnabled = setEnabled,
+	setUiOpen = setUiOpen,
+	getFitScale = function()
+		return state.fitScale
+	end,
 	setMode = function(m)
 		if m == "hyper" or m == "gold" then
 			state.mode = m
